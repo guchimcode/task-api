@@ -74,18 +74,15 @@ jobs:
 
       # 5. build and push the image
       # only runs on push to main
+     
       - name: Build and push
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@v5
         with:
           context: .
           push: true
-          # two tags: latest + the exact commit SHA
-          # SHA tag lets you deploy a specific version and roll back to it
           tags: |
             ghcr.io/${{ github.repository }}:latest
             ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
           # layer cache — reuses cached layers from previous builds
           # dramatically speeds up builds when only source code changed
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
