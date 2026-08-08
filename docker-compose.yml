@@ -1,0 +1,64 @@
+services:
+
+  # ── Postgres ───────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dev
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: tasks
+    volumes:
+      # named volume — data persists when container stops
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # pg_isready exits 0 when Postgres is accepting connections
+      test: ["CMD-SHELL", "pg_isready -U dev"]
+      interval: 5s      # check every 5 seconds
+      timeout: 3s       # fail if no response in 3 seconds
+      retries: 5        # mark unhealthy after 5 consecutive failures
+    # db is only accessible inside the compose network
+    # no ports: means it's not exposed to your host machine
+
+  # ── Redis ──────────────────────────────────────────────
+  cache:
+    image: redis:7-alpine
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── API ────────────────────────────────────────────────
+  api:
+    build: .            # build from the Dockerfile in the current directory
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://dev:dev@db:5432/tasks?sslmode=disable
+      REDIS_URL: redis://cache:6379
+      MIGRATIONS_PATH: /migrations
+    depends_on:
+      db:
+        condition: service_healthy    # wait for pg_isready to pass
+      cache:
+        condition: service_healthy    # wait for redis-cli ping to pass
+    # api is not exposed directly — NGINX is the only entry point
+
+  # ── NGINX ──────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "8888:80"         # only nginx is exposed to the host
+    volumes:
+      # mount our config file into the nginx container
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api             # start after api, no health check needed here
+
+# ── Named volumes ───────────────────────────────────────
+# data survives container stops and restarts
+# 'docker compose down -v' removes them
+volumes:
+  pgdata:
+  redisdata:

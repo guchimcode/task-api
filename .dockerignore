@@ -1,0 +1,25 @@
+# git history — not needed in the image
+.git
+.gitignore
+
+# local secrets — never bake these into an image
+.env
+
+# test artifacts
+coverage.out
+coverage.html
+
+# editor files
+.idea/
+.vscode/
+*.swp
+
+# OS files
+.DS_Store
+
+# the binary we build locally — Docker builds its own inside the container
+bin/
+
+# documentation
+*.md
+

@@ -1,0 +1,91 @@
+name: CI
+
+# trigger: run on every push to main
+# and on every pull request targeting main
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    # service containers — spin up Postgres and Redis
+    # alongside the job so integration tests can use them
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dev
+          POSTGRES_PASSWORD: dev
+          POSTGRES_DB: tasks
+        # health check so steps wait until Postgres is ready
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      # 1. check out your code onto the runner
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. install Go — cached between runs automatically
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.0'
+
+      # 3. run tests
+      # -race enables the race detector — catches concurrent data races
+      # -count=1 disables test result caching — always runs fresh
+      - name: Test
+        env:
+          DATABASE_URL: postgres://dev:dev@localhost:5432/tasks?sslmode=disable
+          REDIS_URL: redis://localhost:6379
+        run: go test ./... -race -count=1
+
+      # 4. log in to GitHub Container Registry
+      # GITHUB_TOKEN is automatically provided by Actions — no setup needed
+      # this step only runs on push to main, not on pull requests
+      # (you don't want PRs from forks pushing images)
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 5. build and push the image
+      # only runs on push to main
+      - name: Build and push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          # two tags: latest + the exact commit SHA
+          # SHA tag lets you deploy a specific version and roll back to it
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
+          # layer cache — reuses cached layers from previous builds
+          # dramatically speeds up builds when only source code changed
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
